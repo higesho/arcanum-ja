@@ -25,5 +25,5 @@ Steam 版「Arcanum: Of Steamworks and Magick Obscura」を日本語で遊べる
 
 ## クレジット・権利
 
-- 日本語の表示に、Noto Serif JP（Copyright 2017-2023 Adobe、SIL Open Font License 1.1）から使う文字だけを取り出したフォントを使っています。
+- 日本語の表示に、Noto Serif JP（Copyright 2017-2023 Adobe、SIL Open Font License 1.1）から使う文字だけを取り出したフォントを使っています。その中にない字（「岸」など）は、コーポレート・やわ明 ver3（LOGOTYPE.JP、源ノ明朝を元にした SIL Open Font License 1.1 のフォント）から補っています。
 - Arcanum は Activision Publishing, Inc. の商標です。ゲームの画像・文章の権利は原作の権利者にあります。

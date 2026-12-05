@@ -87,6 +87,7 @@ static int has_jp(const uint8_t *s)
  * Latin letters and digits are drawn with the Japanese font too, or they look like superscripts. */
 static int g_asc_gdi;
 static int g_fit;      /* set while written_ui_draw_string runs (notes, telegrams) */
+static int g_fitw;     /* text_rect_fix が枠をウィンドウ内に切り詰めたとき 1（文字を縮めて収める） */
 static int ascii_adv(int em, int ch);
 static int gdi_char(const uint8_t *s) { return jp_lead(s) || (g_asc_gdi && *s >= 0x20 && *s < 0x7f); }
 
@@ -380,6 +381,20 @@ static int draw_line(void *vb, TFont *f, FMet *m, const uint8_t *s, int len, TAr
 }
 
 /* ------------------------------------------------------------------ write */
+/* いちばん長い行の幅（改行だけで区切る）と行数 */
+static int text_width(TFont *f, FMet *m, const uint8_t *s, int *lines)
+{
+    int w = 0, line = 0, pos = 0, n, wl, adv;
+    *lines = 1;
+    while (s[pos]) {
+        if (s[pos] == 10) { if (line > w) w = line; line = 0; pos++; (*lines)++; continue; }
+        adv = char_adv(f, m, s + pos, &n, &wl);
+        line += (s[pos + n] && s[pos + n] != 10) ? adv : wl;
+        pos += n;
+    }
+    return line > w ? line : w;
+}
+
 static int __cdecl my_font_write(void *vb, const char *str, const TRect *rect, TRect *dirty)
 {
     TArtBlit bi;
@@ -423,6 +438,26 @@ static int __cdecl my_font_write(void *vb, const char *str, const TRect *rect, T
             if (g_test) dlog("fit: em %d -> %d (rect %dx%d)", m->em, fm.em, rect->width, rect->height);
             m = &fm;
             lh = fm.lh;
+        }
+    }
+    /* text_rect_fix で枠を切り詰めたときは、収まるまで日本語の字の大きさを縮める */
+    if (g_fitw) {
+        g_fitw = 0;
+        if (jp && !(f->flags & 1)) {
+            static FMet fw;
+            int w, lines;
+            fw = *m;
+            for (;;) {
+                w = text_width(f, &fw, s, &lines);
+                if ((w <= rect->width && lines * (fw.em + 1) <= rect->height) || fw.em <= 8) break;
+                fw.em--;
+                fw.lh = fw.em + 1;
+            }
+            if (fw.em != m->em) {
+                if (g_test) dlog("fitw: em %d -> %d (rect %dx%d)", m->em, fw.em, rect->width, rect->height);
+                m = &fw;
+                lh = fw.lh;
+            }
         }
     }
     shadow = (f->flags & 8) != 0;
@@ -479,6 +514,41 @@ static int __cdecl my_font_write(void *vb, const char *str, const TRect *rect, T
         if (f->flags & 8) { dirty->width++; dirty->height++; }
     }
     return 0;
+}
+
+/* ------------------------------------------------------------------ ウィンドウへの文字の枠
+ * tig_window_text_write (0x51E190) は、文字の枠がウィンドウからはみ出すと何も描かない。
+ * 呼び出し側は測った文字幅で枠を作るので、英語より幅の広い日本語では行ごと消える
+ * （技術の画面の「[部品]+[部品]」の行など。arcanum-ja #2）。枠をウィンドウ内に切り詰め、
+ * my_font_write で日本語の字を縮めて収める。日本語を含まない文字は今までどおり。 */
+static void __cdecl text_rect_fix(TRect *r, const TRect *b, const char *str)
+{
+    int right = b->x + b->width, bottom = b->y + b->height;
+    g_fitw = 0;
+    if (!str || !has_jp((const uint8_t *)str)) return;
+    if (r->x < b->x || r->y < b->y || r->x >= right || r->y >= bottom) return;
+    if (r->x + r->width <= right && r->y + r->height <= bottom) return;
+    if (r->x + r->width > right) r->width = right - r->x;
+    if (r->y + r->height > bottom) r->height = bottom - r->y;
+    g_fitw = 1;
+}
+
+__declspec(naked) static void text_write_stub(void)
+{
+    __asm {
+        pushad
+        push dword ptr [esp + 0x44]  /* 文字列 */
+        lea ecx, [esi + 0x604790]    /* ウィンドウの範囲 */
+        push ecx
+        push eax                     /* TigRect *rect */
+        call text_rect_fix
+        add esp, 12
+        popad
+        mov ecx, [eax]               /* 0x51E1B9 の元のコード */
+        mov edx, [esi + 0x604790]
+        push 0x51e1c1
+        ret
+    }
 }
 
 /* ------------------------------------------------------------------ books / newspapers
@@ -569,6 +639,8 @@ void font_init(HMODULE self)
             dlog("text bubble %d -> %d", w, h);
         } else dlog("text bubble: unexpected code, not patched");
     }
+    if (check_bytes(0x51e1b9, "8b08 8b9690476000")) patch_jmp(0x51e1b9, text_write_stub);
+    else dlog("window text write: unexpected code, not patched");
     if (check_bytes(0x56c931, "57 8bfd 83c9ff 33c0 f2ae")) patch_jmp(0x56c931, para_stub);
     else dlog("paragraph splitter: unexpected code, not patched");
     if (check_bytes(0x56c750, "83ec2c 8b4c2434 8d442404 50")) {
